@@ -5,12 +5,13 @@ From the OwlMapper root, run:
     uv run triangulation/Tests/Korvo_single_test.py
 
 Add --flash once to install the recorder firmware. The script automatically
-uses a local ESP-IDF 5.4.2 installation when flashing.
+uses a local ESP-IDF installation when flashing (5.5.6 or 5.4.2 by default).
 """
 import argparse
 import math
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -122,36 +123,53 @@ def esp_idf_command():
     if "IDF_TOOLS_PATH" in env:
         tool_roots.insert(0, Path(env["IDF_TOOLS_PATH"]).expanduser())
 
-    roots = [home / "esp" / "esp-idf-v5.4.2", home / "esp" / "esp-idf"]
-    for tools in tool_roots:
-        roots.extend([
-            tools / "frameworks" / "esp-idf-v5.4.2",
-            tools / "frameworks" / "v5.4.2" / "esp-idf",
-        ])
+    versions = ("5.5.6", "5.4.2") if windows else ("5.4.2", "5.5.6")
+    roots = []
+    for version in versions:
+        roots.append(home / "esp" / f"esp-idf-v{version}")
+        for tools in tool_roots:
+            roots.extend([
+                tools / "frameworks" / f"esp-idf-v{version}",
+                tools / "frameworks" / f"v{version}" / "esp-idf",
+            ])
+    roots.append(home / "esp" / "esp-idf")
     if "IDF_PATH" in env:
         roots.insert(0, Path(env["IDF_PATH"]).expanduser())
     sdk = next((path for path in roots if (path / "tools" / "idf.py").is_file()), None)
     if sdk is None:
-        raise ValueError("ESP-IDF was not found. Install ESP-IDF 5.4.2 with ESP32-S3 support. "
+        raise ValueError("ESP-IDF was not found. Install ESP-IDF with ESP32-S3 support. "
                          "Set IDF_PATH to the SDK directory if it is in a custom location.")
+
+    version_file = sdk / "tools" / "cmake" / "version.cmake"
+    try:
+        version_parts = dict(re.findall(r"set\(\s*IDF_VERSION_(MAJOR|MINOR)\s+(\d+)\s*\)",
+                                        version_file.read_text(encoding="utf-8")))
+        sdk_series = f"{version_parts['MAJOR']}.{version_parts['MINOR']}"
+    except (OSError, KeyError) as error:
+        raise ValueError(f"Could not read the ESP-IDF version from {version_file}.") from error
 
     if "IDF_TOOLS_PATH" not in env:
         frameworks = next((parent for parent in sdk.parents[:2] if parent.name == "frameworks"), None)
         if frameworks is not None:
             tool_roots.insert(0, frameworks.parent)
+    env_pattern = f"idf{sdk_series}_py*_env"
     envs = [
         (tools, path) for tools in dict.fromkeys(tool_roots)
-        for path in sorted((tools / "python_env").glob("idf5.4_py*_env"), reverse=True)
+        for path in sorted((tools / "python_env").glob(env_pattern), reverse=True)
     ]
     if "IDF_PYTHON_ENV_PATH" in env:
-        envs.insert(0, (tool_roots[0], Path(env["IDF_PYTHON_ENV_PATH"])))
+        configured_env = Path(env["IDF_PYTHON_ENV_PATH"]).expanduser()
+        marker = configured_env / "idf_version.txt"
+        if ((marker.is_file() and marker.read_text(encoding="utf-8").strip() == sdk_series)
+                or (not marker.is_file() and configured_env.match(env_pattern))):
+            envs.insert(0, (tool_roots[0], configured_env))
     python_bin = Path("Scripts/python.exe" if windows else "bin/python")
     for tools, python_env in envs:
         python = python_env / python_bin
         if python.is_file():
             break
     else:
-        raise ValueError("ESP-IDF's Python environment was not found. Install the ESP32-S3 tools "
+        raise ValueError(f"The ESP-IDF {sdk_series} Python environment was not found. Install the ESP32-S3 tools "
                          "with Espressif's installer or set IDF_TOOLS_PATH to their directory.")
 
     env.update(IDF_PATH=str(sdk), IDF_TOOLS_PATH=str(tools), IDF_PYTHON_ENV_PATH=str(python_env))

@@ -10,10 +10,9 @@ OwlMapper repository root, install the Python dependencies with `uv sync`.
 
 ### First run with factory firmware
 
-Install ESP-IDF 5.4.2 with ESP32-S3 support once. See Espressif's
-[macOS setup guide](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32s3/get-started/linux-macos-setup.html)
-or [Windows setup guide](https://docs.espressif.com/projects/esp-idf/en/v5.4.2/esp32s3/get-started/windows-setup.html).
-The script loads the installed toolchain automatically. For a custom
+Install ESP-IDF with ESP32-S3 support once. The script looks for 5.5.6 first
+on Windows and 5.4.2 first on macOS. It loads the matching Python environment
+automatically, so you can use a regular PowerShell or Terminal window. For a custom
 installation, set `IDF_PATH` to the SDK directory and `IDF_TOOLS_PATH` to the
 tools directory if it also uses a custom location.
 
