@@ -1,18 +1,16 @@
 """Locate one clap with a pair of ESP32-S3-Korvo-1 microphones.
 
 Power the board, turn it on and connect its USB-to-UART port to the computer.
-    python3 -m pip install numpy pyserial
-    python3 Korvo_single_test.py
+From the OwlMapper root, run:
+    uv run triangulation/Tests/Korvo_single_test.py
 
-If the board does not already run the Korvo microphone recorder, activate
-ESP-IDF 5.4.2 and run this file once with --flash to replace its firmware.
-No other project files or audio devices are needed.
+Add --flash once to install the recorder firmware. The script automatically
+uses a local ESP-IDF 5.4.2 installation when flashing.
 """
 import argparse
 import math
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -113,20 +111,69 @@ def report(lag, baseline):
     print("Two microphones cannot distinguish mirror directions across their baseline.")
 
 
+def esp_idf_command():
+    """Find the installed SDK and prepare its environment for the flash child process."""
+    env = os.environ.copy()
+    home = Path.home()
+    windows = sys.platform == "win32"
+    tool_roots = [home / ".espressif"]
+    if windows:
+        tool_roots.append(Path(env.get("SystemDrive", "C:") + "/Espressif"))
+    if "IDF_TOOLS_PATH" in env:
+        tool_roots.insert(0, Path(env["IDF_TOOLS_PATH"]).expanduser())
+
+    roots = [home / "esp" / "esp-idf-v5.4.2", home / "esp" / "esp-idf"]
+    for tools in tool_roots:
+        roots.extend([
+            tools / "frameworks" / "esp-idf-v5.4.2",
+            tools / "frameworks" / "v5.4.2" / "esp-idf",
+        ])
+    if "IDF_PATH" in env:
+        roots.insert(0, Path(env["IDF_PATH"]).expanduser())
+    sdk = next((path for path in roots if (path / "tools" / "idf.py").is_file()), None)
+    if sdk is None:
+        raise ValueError("ESP-IDF was not found. Install ESP-IDF 5.4.2 with ESP32-S3 support. "
+                         "Set IDF_PATH to the SDK directory if it is in a custom location.")
+
+    if "IDF_TOOLS_PATH" not in env:
+        frameworks = next((parent for parent in sdk.parents[:2] if parent.name == "frameworks"), None)
+        if frameworks is not None:
+            tool_roots.insert(0, frameworks.parent)
+    envs = [
+        (tools, path) for tools in dict.fromkeys(tool_roots)
+        for path in sorted((tools / "python_env").glob("idf5.4_py*_env"), reverse=True)
+    ]
+    if "IDF_PYTHON_ENV_PATH" in env:
+        envs.insert(0, (tool_roots[0], Path(env["IDF_PYTHON_ENV_PATH"])))
+    python_bin = Path("Scripts/python.exe" if windows else "bin/python")
+    for tools, python_env in envs:
+        python = python_env / python_bin
+        if python.is_file():
+            break
+    else:
+        raise ValueError("ESP-IDF's Python environment was not found. Install the ESP32-S3 tools "
+                         "with Espressif's installer or set IDF_TOOLS_PATH to their directory.")
+
+    env.update(IDF_PATH=str(sdk), IDF_TOOLS_PATH=str(tools), IDF_PYTHON_ENV_PATH=str(python_env))
+    env.pop("VIRTUAL_ENV", None)
+    print(f"Using ESP-IDF from {sdk}", flush=True)
+    exports = subprocess.run(
+        [str(python), str(sdk / "tools" / "idf_tools.py"), "export", "--format=key-value"],
+        env=env, check=True, stdout=subprocess.PIPE, text=True,
+    ).stdout
+    for line in exports.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.isidentifier():
+            if key == "PATH":
+                value = value.replace("%PATH%" if windows else "$PATH", env.get("PATH", ""))
+            env[key] = value
+    env["PATH"] = str(python.parent) + os.pathsep + env.get("PATH", "")
+    return [str(python), str(sdk / "tools" / "idf.py")], env
+
+
 def flash(port):
     """Build the included recorder in a temporary ESP-IDF project and install it."""
-    if sys.platform == "win32":
-        # Launch the .py file with ESP-IDF's interpreter, which has its build dependencies.
-        python = Path(os.environ.get("IDF_PYTHON_ENV_PATH", "")) / "Scripts" / "python.exe"
-        script = Path(os.environ.get("IDF_PATH", "")) / "tools" / "idf.py"
-        if not python.is_file() or not script.is_file():
-            raise ValueError("Open the ESP-IDF 5.4.2 PowerShell environment before using --flash.")
-        command = [str(python), str(script)]
-    else:
-        idf = shutil.which("idf.py")
-        if not idf:
-            raise ValueError("Activate the ESP-IDF 5.4.2 environment before using --flash.")
-        command = [idf]
+    command, env = esp_idf_command()
     with tempfile.TemporaryDirectory(prefix="korvo_clap_") as folder:
         project = Path(folder)
         main = project / "main"
@@ -141,7 +188,8 @@ def flash(port):
         (project / "sdkconfig.defaults").write_text(
             'CONFIG_SPIRAM=y\nCONFIG_SPIRAM_MODE_OCT=y\nCONFIG_CODEC_ES7210_SUPPORT=y\n')
         (main / "recorder.c").write_text(RECORDER_C)
-        subprocess.run([*command, "-D", "IDF_TARGET=esp32s3", "-p", port, "flash"], cwd=folder, check=True)
+        subprocess.run([*command, "-D", "IDF_TARGET=esp32s3", "-p", port, "flash"],
+                       cwd=folder, env=env, check=True)
 
 
 def main():
@@ -160,7 +208,7 @@ def main():
         import numpy
         import serial
     except ImportError:
-        parser.exit(1, "Install dependencies with: python3 -m pip install numpy pyserial\n")
+        parser.exit(1, "Run uv sync from the OwlMapper root to install numpy and pyserial.\n")
     try:
         port = args.port or usb_port()
         print(f"Using {port}, slots {args.slots[0]} and {args.slots[1]}, spacing {args.baseline:g} m.", flush=True)
