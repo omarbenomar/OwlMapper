@@ -18,7 +18,7 @@ import tempfile
 import time
 import zlib
 
-BASELINE_M = 0.030  # Set to the centre-to-centre spacing of your chosen pair (metres).
+BASELINE_M = 0.065 # Set to the centre-to-centre spacing of your chosen pair (metres).
 SOUND_SPEED = 343.0
 RATE, SECONDS, SLOTS = 16000, 6, 4
 MIC_PAIR = (0, 2)  # Left and right in our coordinates. Slot 1 was quiet on the test board.
