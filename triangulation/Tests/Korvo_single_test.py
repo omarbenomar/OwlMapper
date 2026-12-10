@@ -54,9 +54,13 @@ def record(port_name):
         if not port.read_until(header, size=4096).endswith(header):
             raise ValueError("No recorder reply. Check board power and USB-to-UART. "
                              "If it runs other firmware, use --flash once.")
-        print("Clap once now, at microphone height. Recording for 6 seconds.", flush=True)
+        print(f"Clap once now, at microphone height. Recording for {SECONDS} seconds.", flush=True)
         port.timeout = SECONDS + 25
-        raw = port.read(nbytes)
+        # The firmware sends the first audio byte only after capture finishes.
+        raw = port.read(1)
+        if raw:
+            print("Recording finished. Transferring audio from the Korvo…", flush=True)
+            raw += port.read(nbytes - 1)
         if len(raw) != nbytes or port.read(4) != zlib.crc32(raw).to_bytes(4, "little"):
             raise ValueError("Incomplete or corrupt recording. Check the cable and retry.")
     return np.frombuffer(raw, dtype="<i2").reshape(-1, SLOTS)
