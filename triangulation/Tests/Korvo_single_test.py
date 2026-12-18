@@ -41,17 +41,22 @@ def record(port_name):
 
     header = b"KORVO_MIC_TEST\n"
     nbytes = RATE * SECONDS * SLOTS * 2
-    port = serial.Serial(baudrate=460800, timeout=3, write_timeout=3)
+    port = serial.Serial(baudrate=115200, timeout=3, write_timeout=3)
     port.dtr = port.rts = False
     port.port = port_name
     with port:
         port.rts = True  # Reset out of any unfinished transfer.
         time.sleep(0.12)
         port.rts = False
-        time.sleep(2)
+        # Read at the boot baud rate until the recorder switches UART speeds.
+        time.sleep(2.8)
+        port.reset_input_buffer()
+        port.baudrate = 460800
+        time.sleep(0.3)
         port.reset_input_buffer()
         port.write(b"r")
-        if not port.read_until(header, size=4096).endswith(header):
+        # Some bytes from startup may still arrive through the USB-UART bridge.
+        if not port.read_until(header, size=16384).endswith(header):
             raise ValueError("No recorder reply. Check board power and USB-to-UART. "
                              "If it runs other firmware, use --flash once.")
         print(f"Clap once now, at microphone height. Recording for {SECONDS} seconds.", flush=True)
